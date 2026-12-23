@@ -43,13 +43,20 @@ final class Prefs: ObservableObject {
     }
 }
 
+final class PanelModel: ObservableObject {
+    @Published var cycles: [PTCycle] = []
+    @Published var battery: Int = -1
+    @Published var statusText: String = "精确"
+}
+
 struct PanelView: View {
-    let cycles: [PTCycle]
-    let battery: Int
-    let statusText: String
+    @ObservedObject var model: PanelModel
     let onSync: () -> Void
     let onSettings: () -> Void
 
+    private var cycles: [PTCycle] { model.cycles }
+    private var battery: Int { model.battery }
+    private var statusText: String { model.statusText }
     private var battCycles: [PTCycle] { cycles.filter { $0.kind == "batt" } }
     private var isCharging: Bool { cycles.last?.kind == "ac" }
 
@@ -124,7 +131,7 @@ struct PanelView: View {
             }.font(.caption)
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 320, height: 420)
     }
 }
 
@@ -188,6 +195,7 @@ struct SettingsView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
+    private let panelModel = PanelModel()
     private var settingsWindow: NSWindow?
     private var store: Store!
     private var collector: Collector!
@@ -320,13 +328,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func updatePopover(cycles: [PTCycle]) {
         let cur = cycles.last(where: { $0.kind == "batt" })
-        let status = cur?.note.isEmpty == false ? "含近似/缺口" : "精确"
-        let bat = Int(batteryText().replacingOccurrences(of: "%", with: "")) ?? -1
-        popover.contentViewController = NSHostingController(rootView: PanelView(
-            cycles: cycles, battery: bat, statusText: status,
-            onSync: { [weak self] in self?.collector.syncFromPmset(reason: "manual") },
-            onSettings: { [weak self] in self?.openSettings() }
-        ))
+        panelModel.statusText = cur?.note.isEmpty == false ? "含近似/缺口" : "精确"
+        panelModel.battery = Int(batteryText().replacingOccurrences(of: "%", with: "")) ?? -1
+        panelModel.cycles = cycles
+        // 复用同一个 HostingController，避免刷新时重建导致弹窗高度跳变
+        if popover.contentViewController == nil {
+            let host = NSHostingController(rootView: PanelView(
+                model: panelModel,
+                onSync: { [weak self] in self?.collector.syncFromPmset(reason: "manual") },
+                onSettings: { [weak self] in self?.openSettings() }
+            ))
+            host.preferredContentSize = NSSize(width: 320, height: 420)
+            popover.contentViewController = host
+        }
     }
 
     @objc private func togglePopover() {
