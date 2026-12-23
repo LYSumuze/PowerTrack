@@ -183,7 +183,7 @@ struct SettingsView: View {
                     if newVal { try? SMAppService.mainApp.register() }
                     else { try? SMAppService.mainApp.unregister() }
                 }
-            Text("口径：使用时间 = 断电后自然经过（含熄屏/睡眠）\n亮屏时间 = 屏幕点亮累计；插电时电池周期冻结\n拔电后另起新周期，仅保留最近 7 个电池周期\n数据存本地，不联网。")
+            Text("使用 = 断电后自然经过（含熄屏/睡眠），亮屏 = 屏幕点亮累计\n插电时冻结，拔电后另起新周期；仅留近 7 周期，数据存本地不联网")
                 .font(.caption2).foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack { Spacer(); Button("完成") { onClose() }.keyboardShortcut(.defaultAction) }
@@ -416,7 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // 关闭后的 NSWindow 不能复用，重建新窗口；isReleasedWhenClosed=false 避免 ARC 下过度释放
         settingsWindow?.delegate = nil
         settingsWindow = nil
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 440),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 420),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
         w.delegate = self
