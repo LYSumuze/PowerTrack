@@ -7,8 +7,7 @@ import IOKit.ps
 final class Prefs: ObservableObject {
     static let allFields: [(String, String)] = [
         ("usage", "使用时间"), ("screen", "亮屏时间"), ("battery", "电量"),
-        ("cycle", "周期序号"), ("since", "断电时刻"),
-        ("ac_usage", "插电使用"), ("ac_screen", "插电亮屏")
+        ("cycle", "周期序号"), ("since", "断电时刻")
     ]
     static let separatorOptions: [(String, String)] = [
         (" · ", "圆点 ·"), (" | ", "竖线 |"), ("  ", "空格")
@@ -22,7 +21,9 @@ final class Prefs: ObservableObject {
     init() {
         // 已明确保存过（含全部取消的 []）则尊重用户选择；仅首次安装使用默认字段
         if let saved = ud.array(forKey: "fields") as? [String] {
-            fields = saved.filter { key in Prefs.allFields.contains { $0.0 == key } }
+            let valid = saved.filter { key in Prefs.allFields.contains { $0.0 == key } }
+            fields = valid
+            if valid.count != saved.count { ud.set(valid, forKey: "fields") }
         } else {
             fields = ["usage", "screen"]
         }
@@ -50,30 +51,29 @@ struct PanelView: View {
     let onSettings: () -> Void
 
     private var battCycles: [PTCycle] { cycles.filter { $0.kind == "batt" } }
-    private var acCycles: [PTCycle] { cycles.filter { $0.kind == "ac" } }
+    private var isCharging: Bool { cycles.last?.kind == "ac" }
 
     /// 最近一次已完成充电：插电时刻 + 随后拔电时的电量（即下一电池段起点电量）
     private var lastCharge: (startTs: Int, level: Int)? {
-        guard let curIdx = cycles.indices.last else { return nil }
-        guard let acIdx = cycles[..<curIdx].lastIndex(where: { $0.kind == "ac" }) else { return nil }
+        guard let cur = battCycles.last,
+              let curIdx = cycles.firstIndex(where: { $0.kind == "batt" && $0.startTs == cur.startTs }),
+              let acIdx = cycles[..<curIdx].lastIndex(where: { $0.kind == "ac" }) else { return nil }
         let after = cycles[(acIdx + 1)...].first(where: { $0.kind == "batt" })
         return (cycles[acIdx].startTs, after?.startBattery ?? -1)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let cur = cycles.last {
-                Text(cur.kind == "ac" ? "当前插电" : "当前电池周期")
+            if let cur = battCycles.last {
+                Text(isCharging ? "当前电池周期（已冻结）" : "当前电池周期")
                     .font(.caption).foregroundColor(.secondary)
                 HStack(spacing: 20) {
                     VStack(alignment: .leading) {
-                        Text(cur.kind == "ac" ? "插电使用" : "使用时间")
-                            .font(.caption).foregroundColor(.secondary)
+                        Text("使用时间").font(.caption).foregroundColor(.secondary)
                         Text(fmtDuration(cur.usageSec)).font(.title3).fontWeight(.medium)
                     }
                     VStack(alignment: .leading) {
-                        Text(cur.kind == "ac" ? "插电亮屏" : "亮屏时间")
-                            .font(.caption).foregroundColor(.secondary)
+                        Text("亮屏时间").font(.caption).foregroundColor(.secondary)
                         Text(fmtDuration(cur.screenSec)).font(.title3).fontWeight(.medium)
                     }
                 }
@@ -84,12 +84,8 @@ struct PanelView: View {
                     Text("上次充电 暂无记录 · 充至 --")
                         .font(.caption).foregroundColor(.secondary)
                 }
-                Text("\(cur.kind == "ac" ? "插电" : "断电") \(fmtClock(cur.startTs)) · 电量 \(battery >= 0 ? "\(battery)%" : "--") · \(statusText)")
+                Text("断电 \(fmtClock(cur.startTs)) · 电量 \(battery >= 0 ? "\(battery)%" : "--") · \(statusText)")
                     .font(.caption).foregroundColor(.secondary)
-                if cur.kind == "ac", let lastBatt = battCycles.last {
-                    Text("上次电池周期（已冻结）：使用 \(fmtDurationCompact(lastBatt.usageSec)) · 亮屏 \(fmtDurationCompact(lastBatt.screenSec))")
-                        .font(.caption2).foregroundColor(.secondary)
-                }
             } else {
                 Text("暂无周期数据，正在采集…").font(.subheadline).foregroundColor(.secondary)
             }
@@ -109,21 +105,6 @@ struct PanelView: View {
                                         Text(c.note).font(.caption2).foregroundColor(.orange)
                                     }
                                 }
-                                Spacer()
-                                Text("使用 \(fmtDurationCompact(c.usageSec))  亮屏 \(fmtDurationCompact(c.screenSec))")
-                                    .font(.caption)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                    if !acCycles.isEmpty {
-                        Divider()
-                        Text("插电时段（单独统计）")
-                            .font(.caption).foregroundColor(.secondary)
-                        ForEach(Array(acCycles.reversed().enumerated()), id: \.offset) { _, c in
-                            HStack {
-                                Text("\(fmtClock(c.startTs)) → \(c.endTs.map { fmtClock($0) } ?? "现在")")
-                                    .font(.caption)
                                 Spacer()
                                 Text("使用 \(fmtDurationCompact(c.usageSec))  亮屏 \(fmtDurationCompact(c.screenSec))")
                                     .font(.caption)
@@ -195,7 +176,7 @@ struct SettingsView: View {
                     if newVal { try? SMAppService.mainApp.register() }
                     else { try? SMAppService.mainApp.unregister() }
                 }
-            Text("口径：电池段与插电段分别统计，使用时间 = 该段自然经过（含熄屏/睡眠），亮屏时间 = 屏幕点亮累计。插电时电池段冻结，插电段实时累计。仅保留最近 7 个电池周期，数据存本地不联网。")
+            Text("口径：使用时间 = 断电后自然经过（含熄屏/睡眠），亮屏时间 = 屏幕点亮累计。插电时电池周期冻结，拔电后另起新周期；仅保留最近 7 个电池周期，数据存本地不联网。")
                 .font(.caption2).foregroundColor(.secondary)
             HStack { Spacer(); Button("完成") { onClose() }.keyboardShortcut(.defaultAction) }
         }
@@ -301,17 +282,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func applyTitle(cycles: [PTCycle]) {
         let battCycles = cycles.filter { $0.kind == "batt" }
-        let acCycles = cycles.filter { $0.kind == "ac" }
-        // 电池段取最近一个：插电时它是已结束的周期，数字自然冻结；插电段取最近一个，插电时实时累计
+        // 始终取最近一个电池段：插电时它已结束，数字自然冻结；拔电后另起新周期
         let battRef = battCycles.last
-        let acRef = acCycles.last
         let parts: [String] = battRef.map { c in
             prefs.fields.compactMap { key in
                 switch key {
                 case "usage": return "使用 \(fmtDurationCompact(c.usageSec))"
                 case "screen": return "亮屏 \(fmtDurationCompact(c.screenSec))"
-                case "ac_usage": return "插电 \(fmtDurationCompact(acRef?.usageSec ?? 0))"
-                case "ac_screen": return "插电亮屏 \(fmtDurationCompact(acRef?.screenSec ?? 0))"
                 case "battery": return batteryText()
                 case "cycle": return "第\(battCycles.count)周期"
                 case "since": return fmtClock(c.startTs)
@@ -342,8 +319,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func updatePopover(cycles: [PTCycle]) {
-        let last = cycles.last
-        let status = last?.note.isEmpty == false ? "含近似/缺口" : "精确"
+        let cur = cycles.last(where: { $0.kind == "batt" })
+        let status = cur?.note.isEmpty == false ? "含近似/缺口" : "精确"
         let bat = Int(batteryText().replacingOccurrences(of: "%", with: "")) ?? -1
         popover.contentViewController = NSHostingController(rootView: PanelView(
             cycles: cycles, battery: bat, statusText: status,
