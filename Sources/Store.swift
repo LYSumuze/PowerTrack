@@ -26,12 +26,23 @@ final class Store: @unchecked Sendable {
         CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
         CREATE TABLE IF NOT EXISTS cycles (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL DEFAULT 'batt',
             start_ts INTEGER NOT NULL UNIQUE, end_ts INTEGER,
             start_battery INTEGER NOT NULL DEFAULT -1, end_battery INTEGER NOT NULL DEFAULT -1,
             usage_sec INTEGER NOT NULL DEFAULT 0, screen_sec INTEGER NOT NULL DEFAULT 0,
             approx INTEGER NOT NULL DEFAULT 0, note TEXT
         );
         """)
+        // 兼容旧库：cycles 为可重建的缓存表，缺失 kind 列时补齐
+        var hasKind = false
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(cycles);", -1, &stmt, nil) == SQLITE_OK {
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if String(cString: sqlite3_column_text(stmt, 1)) == "kind" { hasKind = true }
+            }
+            sqlite3_finalize(stmt)
+        }
+        if !hasKind { try exec("ALTER TABLE cycles ADD COLUMN kind TEXT NOT NULL DEFAULT 'batt';") }
     }
 
     private func exec(_ sql: String) throws {
@@ -91,16 +102,17 @@ final class Store: @unchecked Sendable {
             try exec("DELETE FROM cycles;")
             for c in cycles {
                 var stmt: OpaquePointer?
-                let sql = "INSERT INTO cycles(start_ts,end_ts,start_battery,end_battery,usage_sec,screen_sec,approx,note) VALUES(?,?,?,?,?,?,?,?);"
+                let sql = "INSERT INTO cycles(kind,start_ts,end_ts,start_battery,end_battery,usage_sec,screen_sec,approx,note) VALUES(?,?,?,?,?,?,?,?,?);"
                 guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
-                sqlite3_bind_int64(stmt, 1, Int64(c.startTs))
-                if let e = c.endTs { sqlite3_bind_int64(stmt, 2, Int64(e)) } else { sqlite3_bind_null(stmt, 2) }
-                sqlite3_bind_int(stmt, 3, Int32(c.startBattery))
-                sqlite3_bind_int(stmt, 4, Int32(c.endBattery))
-                sqlite3_bind_int(stmt, 5, Int32(c.usageSec))
-                sqlite3_bind_int(stmt, 6, Int32(c.screenSec))
-                sqlite3_bind_int(stmt, 7, Int32(c.approx ? 1 : 0))
-                sqlite3_bind_text(stmt, 8, c.note, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 1, c.kind, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int64(stmt, 2, Int64(c.startTs))
+                if let e = c.endTs { sqlite3_bind_int64(stmt, 3, Int64(e)) } else { sqlite3_bind_null(stmt, 3) }
+                sqlite3_bind_int(stmt, 4, Int32(c.startBattery))
+                sqlite3_bind_int(stmt, 5, Int32(c.endBattery))
+                sqlite3_bind_int(stmt, 6, Int32(c.usageSec))
+                sqlite3_bind_int(stmt, 7, Int32(c.screenSec))
+                sqlite3_bind_int(stmt, 8, Int32(c.approx ? 1 : 0))
+                sqlite3_bind_text(stmt, 9, c.note, -1, SQLITE_TRANSIENT)
                 sqlite3_step(stmt)
                 sqlite3_finalize(stmt)
             }

@@ -26,18 +26,24 @@ enum Engine {
 
     static func compute(_ raw: [PTEvent], now: Int) -> [PTCycle] {
         let evs = normalize(raw)
-        let starts = evs.filter { $0.type == "ac_to_batt" }.map { $0.ts }
-        guard !starts.isEmpty else { return [] }
+        let switches = evs.filter { $0.type == "ac_to_batt" || $0.type == "batt_to_ac" }
+        guard !switches.isEmpty else { return [] }
 
-        // 每个起点的电量
+        // 兼容历史库：若从未记录 batt_to_ac，则退化为仅按断电切分（全部视为电池段）
+        let points = switches.contains(where: { $0.type == "batt_to_ac" })
+            ? switches
+            : switches.filter { $0.type == "ac_to_batt" }
+
         var startBattery: [Int: Int] = [:]
-        for e in evs where e.type == "ac_to_batt" {
+        for e in points {
             if startBattery[e.ts] == nil || e.battery >= 0 { startBattery[e.ts] = e.battery }
         }
 
-        var cycles: [PTCycle] = []
-        for (i, start) in starts.enumerated() {
-            let end = i + 1 < starts.count ? starts[i + 1] : now
+        var all: [PTCycle] = []
+        for (i, p) in points.enumerated() {
+            let start = p.ts
+            let isLast = i + 1 == points.count
+            let end = isLast ? now : points[i + 1].ts
             guard end > start else { continue }
 
             let seg = evs.filter { $0.ts >= start && $0.ts < end }
@@ -73,9 +79,10 @@ enum Engine {
             screen = min(screen, end - start)
 
             let endBattery = seg.filter { $0.battery >= 0 }.last?.battery ?? -1
-            cycles.append(PTCycle(
+            all.append(PTCycle(
+                kind: p.type == "batt_to_ac" ? "ac" : "batt",
                 startTs: start,
-                endTs: i + 1 < starts.count ? end : nil,
+                endTs: isLast ? nil : end,
                 startBattery: startBattery[start] ?? -1,
                 endBattery: endBattery,
                 usageSec: end - start,
@@ -84,6 +91,11 @@ enum Engine {
                 note: hasGap ? "含采集缺口" : (approx ? "含近似时间戳" : "")
             ))
         }
-        return Array(cycles.suffix(keepCycles))
+
+        // 仅保留最近 7 个电池段，以及夹在其中（含当前进行中）的插电段
+        guard let lastBattIdx = all.lastIndex(where: { $0.kind == "batt" }) else { return [] }
+        let keepBattStart = all[0...lastBattIdx].filter { $0.kind == "batt" }
+            .suffix(keepCycles).first?.startTs ?? 0
+        return Array(all.filter { $0.startTs >= keepBattStart })
     }
 }

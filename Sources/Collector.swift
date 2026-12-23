@@ -101,6 +101,8 @@ final class Collector: @unchecked Sendable {
         if let prevAC = lastAC, prevAC != power.ac {
             if prevAC && !power.ac {
                 store.insertEvent(PTEvent(ts: ts, type: "ac_to_batt", source: "probe", battery: power.battery, approx: true))
+            } else if !prevAC && power.ac {
+                store.insertEvent(PTEvent(ts: ts, type: "batt_to_ac", source: "probe", battery: power.battery, approx: true))
             }
             changed = true
             syncFromPmset(reason: "power_change")
@@ -195,6 +197,7 @@ final class Collector: @unchecked Sendable {
         }
 
         var acTs: Int? = nil
+        var battTs: Int? = nil
         var lines: [String] = []
         text.enumerateLines { l, _ in lines.append(l) }
         lines.sort { a, b in
@@ -210,12 +213,17 @@ final class Collector: @unchecked Sendable {
             } else if line.contains("Display is turned off") {
                 out.append(PTEvent(ts: ts, type: "display_off", source: "pmset", battery: -1, approx: false))
             } else if line.contains("Using AC") {
+                if let b = battTs, ts - b <= 60 {
+                    out.append(PTEvent(ts: ts, type: "batt_to_ac", source: "pmset", battery: bat, approx: false))
+                }
                 acTs = ts
+                battTs = nil
             } else if line.contains("Using BATT") || line.contains("Using Batt") {
                 if let ac = acTs, ts - ac <= 60 {
                     out.append(PTEvent(ts: ts, type: "ac_to_batt", source: "pmset", battery: bat, approx: false))
                 }
                 acTs = nil
+                battTs = ts
             }
         }
         return out

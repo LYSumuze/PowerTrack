@@ -9,6 +9,7 @@ struct PTEvent {
 }
 
 struct PTCycle {
+    var kind: String = "batt"   // "batt" 电池供电段 / "ac" 插电供电段
     var startTs: Int
     var endTs: Int?
     var startBattery: Int
