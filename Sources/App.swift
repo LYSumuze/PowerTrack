@@ -52,6 +52,14 @@ struct PanelView: View {
     private var battCycles: [PTCycle] { cycles.filter { $0.kind == "batt" } }
     private var acCycles: [PTCycle] { cycles.filter { $0.kind == "ac" } }
 
+    /// 最近一次已完成充电：插电时刻 + 随后拔电时的电量（即下一电池段起点电量）
+    private var lastCharge: (startTs: Int, level: Int)? {
+        guard let curIdx = cycles.indices.last else { return nil }
+        guard let acIdx = cycles[..<curIdx].lastIndex(where: { $0.kind == "ac" }) else { return nil }
+        let after = cycles[(acIdx + 1)...].first(where: { $0.kind == "batt" })
+        return (cycles[acIdx].startTs, after?.startBattery ?? -1)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let cur = cycles.last {
@@ -68,6 +76,13 @@ struct PanelView: View {
                             .font(.caption).foregroundColor(.secondary)
                         Text(fmtDuration(cur.screenSec)).font(.title3).fontWeight(.medium)
                     }
+                }
+                if let lc = lastCharge {
+                    Text("上次充电 \(fmtClock(lc.startTs)) · 充至 \(lc.level >= 0 ? "\(lc.level)%" : "--")")
+                        .font(.caption).foregroundColor(.secondary)
+                } else {
+                    Text("上次充电 暂无记录 · 充至 --")
+                        .font(.caption).foregroundColor(.secondary)
                 }
                 Text("\(cur.kind == "ac" ? "插电" : "断电") \(fmtClock(cur.startTs)) · 电量 \(battery >= 0 ? "\(battery)%" : "--") · \(statusText)")
                     .font(.caption).foregroundColor(.secondary)
